@@ -15,6 +15,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Invite = lazy(() => import('./pages/Invite'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const AuthAction = lazy(() => import('./pages/AuthAction'));
+const ChoosePseudo = lazy(() => import('./pages/ChoosePseudo'));
 
 const Page = () => <Suspense fallback={<p className="state">Chargement…</p>}><Outlet /></Suspense>;
 
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/auth/action" element={<AuthAction />} />
+        <Route path="/pseudo" element={<ChoosePseudo />} />
         <Route path="/welcome" element={<RequireAuth onboarding><Welcome /></RequireAuth>} />
       </Route>
       <Route element={<RequireAuth><Layout><Page /></Layout></RequireAuth>}>

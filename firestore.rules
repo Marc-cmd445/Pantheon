@@ -1,15 +1,140 @@
 rules_version = '2';
+
+// Règles Firestore de Panthéon.
+// Principe : tout est interdit sauf ce qui est écrit ici ; chaque écriture est validée champ par champ.
+// À déployer : firebase deploy --only firestore:rules   (voir README, « Sécurité Firebase »).
+//
+// Collections
+//   users/{uid}               profil, lisible et modifiable (champs limités) par son seul propriétaire
+//   users/{uid}/referrals/{n} parrainages : créés par le filleul, lus par le parrain
+//   usernames/{pseudo}        réservation des pseudos : c'est elle qui garantit l'unicité (ne contient que la date)
+//
+// ⚠ Ces règles n'ont pas pu être exécutées dans l'émulateur là où elles ont été écrites.
+//   Lancer `npm run test:rules` (tests/rules) avant la mise en ligne.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------- Outils ----------
+
+    // Connecté ET e-mail vérifié (les comptes Google le sont d'office). Le jeton doit avoir été renouvelé après la vérification.
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return verified() && request.auth.uid == uid;
+    }
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+    function pseudoPath(key) {
+      return /databases/$(database)/documents/usernames/$(key);
+    }
+
+    // Même règle que src/username.js. Casse libre pour l'affichage, clé en minuscules pour l'unicité.
+    function reservedKey(key) {
+      return key in ['admin', 'administrator', 'administrateur', 'moderator', 'moderateur', 'support', 'staff',
+                     'root', 'system', 'officiel', 'official', 'contact', 'help', 'aide', 'null', 'undefined',
+                     'anonymous', 'anonyme']
+          || key.matches('.*pantheon.*');
+    }
+    function validKey(key) {
+      return key is string && key.matches('^[a-z0-9][a-z0-9_.-]{2,19}$') && !reservedKey(key);
+    }
+    function validPseudo(name) {
+      return name is string && name.matches('^[A-Za-z0-9][A-Za-z0-9_.-]{2,19}$') && validKey(name.lower());
+    }
+
+    // L'utilisateur a-t-il déjà un pseudo ? (un seul par compte, définitif)
+    function hasPseudo(uid) {
+      return exists(userPath(uid)) && 'usernameKey' in get(userPath(uid)).data;
+    }
+
+    // Champs du profil modifiables à tout moment, avec leur type et leur taille. Seuls les champs QUE CETTE ÉCRITURE modifie
+    // sont contrôlés : une vieille valeur hors format ne doit pas bloquer une modification sans rapport (ni l'ajout du pseudo).
+    // Un champ supprimé (deleteField) est accepté.
+    function validFavorites(d, changed) {
+      return (!changed.hasAny(['favoriteLeagueId']) || !('favoriteLeagueId' in d) || d.favoriteLeagueId in ['CL', 'PL', 'PD', 'SA', 'FL1'])
+          && (!changed.hasAny(['favoriteTeam']) || !('favoriteTeam' in d)
+              || (d.favoriteTeam is string && d.favoriteTeam.size() > 0 && d.favoriteTeam.size() <= 100))
+          && (!changed.hasAny(['favoritePlayerId']) || !('favoritePlayerId' in d)
+              || (d.favoritePlayerId is string && d.favoritePlayerId.size() > 0 && d.favoritePlayerId.size() <= 64))
+          && (!changed.hasAny(['onboarded']) || !('onboarded' in d) || d.onboarded is bool);
+    }
+
+    // Les trois champs du pseudo sont cohérents entre eux et réservés dans /usernames par la même écriture groupée :
+    // la réservation n'existait pas avant (!exists) et existe après (getAfter). Seul le propriétaire du profil peut la créer
+    // (voir la règle de /usernames, qui exige que SON profil porte ce pseudo), donc elle lui appartient.
+    function pseudoFieldsOk(d) {
+      return d.keys().hasAll(['username', 'usernameKey', 'name'])
+          && validPseudo(d.username)
+          && d.usernameKey == d.username.lower()
+          && d.name == d.username
+          && !exists(pseudoPath(d.usernameKey))
+          && getAfter(pseudoPath(d.usernameKey)).data.keys().hasOnly(['at']);
+    }
+
+    // ---------- Profils ----------
+
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      // Lecture d'un seul profil, le sien. Pas de liste : impossible de parcourir les comptes.
+      allow get: if isOwner(uid);
+
+      // Création : uniquement avec un pseudo, dans la même écriture groupée que sa réservation.
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['username', 'usernameKey', 'name', 'createdAt', 'invitedBy'])
+        && request.resource.data.keys().hasAll(['username', 'usernameKey', 'name', 'createdAt', 'invitedBy'])
+        && pseudoFieldsOk(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && (request.resource.data.invitedBy == null
+            || (request.resource.data.invitedBy is string
+                && request.resource.data.invitedBy != uid
+                && request.resource.data.invitedBy.matches('^[A-Za-z0-9]{20,40}$')));
+
+      // Modification : favoris et accueil seulement. createdAt et invitedBy ne bougent jamais.
+      // Les anciens profils (sans pseudo) peuvent en recevoir un, une seule fois (pseudoFieldsOk + réservation).
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['favoriteLeagueId', 'favoriteTeam', 'favoritePlayerId', 'onboarded', 'username', 'usernameKey', 'name'])
+        && validFavorites(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'usernameKey', 'name'])
+            || (!('usernameKey' in resource.data) && pseudoFieldsOk(request.resource.data)));
+
+      // Pas de suppression de profil : ce serait libérer un pseudo sans contrôle.
+
       match /referrals/{newUid} {
-        allow create: if request.auth != null && request.auth.uid == newUid && newUid != uid;
-        allow read: if request.auth != null && request.auth.uid == uid;
+        allow read: if isOwner(uid);
+        // Le filleul se déclare lui-même, auprès de la personne inscrite comme son parrain dans son profil.
+        allow create: if verified()
+          && request.auth.uid == newUid
+          && newUid != uid
+          && exists(userPath(uid))
+          && get(userPath(newUid)).data.invitedBy == uid
+          && request.resource.data.keys().hasOnly(['name', 'at'])
+          && request.resource.data.keys().hasAll(['name', 'at'])
+          && request.resource.data.name == get(userPath(newUid)).data.username
+          && request.resource.data.at == request.time;
       }
-      match /tokens/{token} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
-      }
+    }
+
+    // ---------- Pseudos ----------
+
+    // Un document par pseudo (identifiant = pseudo en minuscules) : Firestore refuse de créer deux fois le même, même en cas de
+    // demandes simultanées. Lecture publique d'un pseudo précis (sans liste) pour dire « déjà pris » avant même la création du compte.
+    // Le document ne contient que sa date : aucun identifiant de compte n'est exposé.
+    match /usernames/{key} {
+      allow get: if true;
+      allow create: if verified()
+        && validKey(key)
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time
+        && !hasPseudo(request.auth.uid)
+        && getAfter(userPath(request.auth.uid)).data.usernameKey == key;
+      // Ni modification ni suppression : un pseudo est définitif.
+    }
+
+    // Tout le reste est interdit (rappel explicite : Firestore refuse déjà ce qui n'est pas autorisé ci-dessus).
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

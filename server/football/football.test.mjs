@@ -52,7 +52,7 @@ test('football-data en quota (429) : api-football prend le relais, données norm
     const providers = loadProviders({ FOOTBALL_PROVIDERS: 'football-data,api-football', FOOTBALL_DATA_KEYS: 'k1,k2', API_FOOTBALL_KEYS: 'z1' });
     const out = await getMatches('PL', providers, createFailover());
     assert.equal(out.provider, 'api-football');
-    assert.deepEqual(out.data[0], { id: 'af-7', leagueId: 'PL', date: '2026-12-12T20:00:00+00:00', home: 'A FC', away: 'B FC', score: [2, 1] });
+    assert.deepEqual(out.data[0], { id: 'af-7', leagueId: 'PL', date: '2026-12-12T20:00:00+00:00', home: 'A FC', away: 'B FC', status: 'FINISHED', score: [2, 1] });
   } finally {
     globalThis.fetch = realFetch;
   }

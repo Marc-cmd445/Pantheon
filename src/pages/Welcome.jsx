@@ -33,7 +33,7 @@ export default function Welcome() {
   const squad = useQuery({ queryKey: ['squad', pick.team, q], queryFn: () => (search ? api.search(q.trim()) : api.squad(pick.team)), enabled: step === 2 });
   const list = step === 0 ? leagues : (step === 1 ? teams : squad).data ?? [];
   const ref = useStagger(`${step}${list.length}`);
-  const first = (user?.displayName || profile?.name || '').split(' ')[0];
+  const first = (profile?.username || profile?.name || user?.displayName || '').split(' ')[0];
 
   // Petit « bump » sur la tuile choisie avant de passer à l'étape suivante.
   const choose = (e, next) => {
@@ -89,7 +89,7 @@ export default function Welcome() {
           {step === 2 && list.map((p) => (
             <li key={p.id} data-in>
               <button className="card pick" disabled={busy} onClick={(e) => choose(e, () => finish({ leagueId: search ? p.leagueId : pick.leagueId, team: p.teamName, playerId: p.id }))}>
-                <Avatar name={p.name} /><span><b>{p.name}</b><small>{POS[p.pos]}{search ? `, ${p.teamName}` : ''}</small></span>
+                <Avatar name={p.name} /><span><b>{p.name}</b><small>{POS[p.pos] ?? 'Joueur'}{search ? `, ${p.teamName}` : ''}</small></span>
               </button>
             </li>
           ))}

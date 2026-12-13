@@ -3,12 +3,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import gsap from 'gsap';
 import { api } from '../services/api';
+import { isUpcoming, playerAxes } from '../services/derive';
 import { reduced, setFavorite, useAccent, useFavoriteId, useLeagues, useLive, useStagger } from '../hooks';
 import Radar from '../components/Radar';
 import Health from '../components/Health';
 import Pitch from '../components/Pitch';
 
 const POS = { GK: 'Gardien', DF: 'Défenseur', MF: 'Milieu', FW: 'Attaquant' };
+const COUNTERS = [['goals', 'Buts'], ['assists', 'Passes décisives'], ['minutes', 'Minutes'], ['apps', 'Matchs'], ['yellow', 'Cartons jaunes'], ['rating', 'Note moyenne', 1]];
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 
 // Entrée en scène : terrain tracé, projecteurs, nom qui jaillit, onde de choc, étincelles, puis iris vers la page.
@@ -117,11 +119,10 @@ export default function Favorite() {
   const s = p.stats;
   const onAir = live.find((m) => m.home === p.teamName || m.away === p.teamName);
   const [first, ...rest] = p.name.split(' ');
-  const upcoming = matches.filter((m) => !m.score && (m.home === p.teamName || m.away === p.teamName)).slice(0, 3);
-  const axes = [
-    { label: 'Buts', value: s.goals / 22 }, { label: 'Passes', value: s.assists / 12 }, { label: 'Temps de jeu', value: s.minutes / 3000 },
-    { label: 'Note', value: (s.rating - 5) / 4 }, { label: 'Discipline', value: 1 - (s.yellow + 3 * s.red) / 12 },
-  ];
+  const upcoming = matches.filter((m) => isUpcoming(m) && (m.home === p.teamName || m.away === p.teamName)).slice(0, 3);
+  // Selon la source de données, certaines statistiques (minutes, cartons, note, forme, santé) n'existent pas : on les masque, on ne les invente pas.
+  const counters = COUNTERS.filter(([k]) => s[k] != null);
+  const axes = playerAxes(s);
   const tilt = (e) => {
     if (reduced()) return;
     const r = e.currentTarget.getBoundingClientRect();
@@ -136,31 +137,34 @@ export default function Favorite() {
       {intro && <Intro p={p} onDone={() => { setIntro(false); nav('.', { replace: true, state: null }); }} />}
       <article ref={ref}>
         <div onMouseMove={tilt} onMouseLeave={() => gsap.to('.big', { rotationX: 0, rotationY: 0, duration: 0.6 })}>
-          <p className="sub" data-in>{p.teamName}, {POS[p.pos].toLowerCase()}</p>
+          <p className="sub" data-in>{p.teamName}, {(POS[p.pos] ?? 'Joueur').toLowerCase()}</p>
           <h1 className="big" data-in><span className="first">{first}</span> <span className="last">{rest.join(' ')}</span></h1>
         </div>
-        <div data-in><Health injury={p.injury} /></div>
+        {p.injury !== undefined && <div data-in><Health injury={p.injury} /></div>}
         {onAir && (
           <Link to="/live" className="livebar" data-in>
-            <i className="livedot" />EN DIRECT {onAir.minute}' : {onAir.home} {onAir.score[0]} - {onAir.score[1]} {onAir.away}
+            <i className="livedot" />EN DIRECT{onAir.minute != null ? ` ${onAir.minute}'` : ''} : {onAir.home} {onAir.score[0]} - {onAir.score[1]} {onAir.away}
           </Link>
         )}
-        <dl className="meter">
-          <Counter go={!intro} to={s.goals} label="Buts" />
-          <Counter go={!intro} to={s.assists} label="Passes décisives" />
-          <Counter go={!intro} to={s.minutes} label="Minutes" />
-          <Counter go={!intro} to={s.apps} label="Matchs" />
-          <Counter go={!intro} to={s.yellow} label="Cartons jaunes" />
-          <Counter go={!intro} to={s.rating} dec={1} label="Note moyenne" />
-        </dl>
-        <div className="duo" data-in>
-          <Radar axes={axes} />
-          <div>
-            <h2>Forme sur 8 matchs</h2>
-            <Form form={p.form} />
-            <p className="sub">Note de chaque match. Un point blanc marque un but.</p>
+        {counters.length > 0 ? (
+          <dl className="meter">
+            {counters.map(([k, label, dec]) => <Counter key={k} go={!intro} to={s[k]} dec={dec} label={label} />)}
+          </dl>
+        ) : (
+          <p className="sub" data-in>Statistiques détaillées indisponibles pour ce joueur.</p>
+        )}
+        {(axes.length > 0 || p.form) && (
+          <div className="duo" data-in>
+            {axes.length > 0 && <Radar axes={axes} />}
+            {p.form && (
+              <div>
+                <h2>Forme sur 8 matchs</h2>
+                <Form form={p.form} />
+                <p className="sub">Note de chaque match. Un point blanc marque un but.</p>
+              </div>
+            )}
           </div>
-        </div>
+        )}
         <section data-in>
           <h2>Prochains matchs de {p.teamName}</h2>
           {upcoming.length === 0 ? <p className="sub">Aucun match programmé.</p> : (
@@ -168,9 +172,11 @@ export default function Favorite() {
               {upcoming.map((m) => <li key={m.id}><span>{m.home} contre {m.away}</span><small>{dateFmt.format(new Date(m.date))}</small></li>)}
             </ul>
           )}
-          <p className={p.daysUntil === 0 ? 'hb' : 'sub'}>
-            {p.daysUntil === 0 ? `C'est son anniversaire aujourd'hui : ${p.turns} ans.` : `Anniversaire dans ${p.daysUntil} jours (${p.turns} ans).`}
-          </p>
+          {p.daysUntil != null && (
+            <p className={p.daysUntil === 0 ? 'hb' : 'sub'}>
+              {p.daysUntil === 0 ? `C'est son anniversaire aujourd'hui : ${p.turns} ans.` : `Anniversaire dans ${p.daysUntil} jours (${p.turns} ans).`}
+            </p>
+          )}
         </section>
         <div className="actions" data-in>
           <button className="btn" onClick={() => setIntro(true)}>Revoir l'entrée</button>

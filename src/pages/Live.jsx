@@ -12,7 +12,7 @@ function Group({ title, hue, ms }) {
             <div className="tm"><Crest name={m.home} /><span>{m.home}</span></div>
             <div className="mid">
               <b key={`${m.score[0]}-${m.score[1]}`} className="sc pop">{m.score[0]} - {m.score[1]}</b>
-              <small className="min"><i className="livedot" />{m.minute}'</small>
+              <small className="min"><i className="livedot" />{m.minute != null ? `${m.minute}'` : 'En cours'}</small>
             </div>
             <div className="tm"><Crest name={m.away} /><span>{m.away}</span></div>
           </li>

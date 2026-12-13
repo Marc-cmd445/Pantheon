@@ -1,14 +1,31 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import gsap from 'gsap';
-import { api } from './services/api';
+import { api, dataStatus, isDemo } from './services/api';
+import { hasActiveMatch } from './services/derive';
 
 export const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export const useLeagues = () => useQuery({ queryKey: ['leagues'], queryFn: () => api.leagues() }).data ?? [];
 
-// Matchs en cours, rafraîchis toutes les 30 s (en pause quand l'onglet est en arrière-plan, pour économiser les quotas d'API).
-export const useLive = () => useQuery({ queryKey: ['live'], queryFn: () => api.live(), refetchInterval: 30_000, staleTime: 0 }).data ?? [];
+// État des données : bandeau d'erreur et mention de la source (voir Layout).
+export const useDataStatus = () => ({ ...useSyncExternalStore(dataStatus.subscribe, dataStatus.get), demo: isDemo });
+
+// Matchs en cours, rafraîchis toutes les 30 s, et seulement pendant les créneaux de match (de 10 min avant le coup d'envoi
+// à 3 h après, d'après le calendrier). Hors créneau, aucune requête n'est envoyée : le résultat serait forcément vide.
+// En pause aussi quand l'onglet est en arrière-plan. En démonstration : toujours actif.
+export function useLive() {
+  const { data: matches } = useQuery({ queryKey: ['matches', ''], queryFn: () => api.matches('') });
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (isDemo) return;
+    const t = setInterval(() => tick((n) => n + 1), 60_000); // réévalue le créneau chaque minute
+    return () => clearInterval(t);
+  }, []);
+  const active = isDemo || hasActiveMatch(matches, Date.now());
+  const { data } = useQuery({ queryKey: ['live'], queryFn: () => api.live(), enabled: active, refetchInterval: active ? 30_000 : false, staleTime: 15_000 });
+  return active ? data ?? [] : [];
+}
 
 // Les éléments [data-in] entrent en cascade quand `key` change (changement de ligue, de filtre...).
 export function useStagger(key) {

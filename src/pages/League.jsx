@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
+import { fold } from '../services/derive';
 import { useAccent, useLeagues, useStagger } from '../hooks';
 import { Avatar } from '../components/Badges';
 import Chips from '../components/Chips';
@@ -19,16 +20,23 @@ export default function League() {
   const [metric, setMetric] = useState('goals');
   useAccent(league?.hue);
 
+  // Seuls les critères réellement fournis par la source de données sont proposés (ex. pas de « Note » ni de « Jaunes » sans eux).
+  const metrics = useMemo(() => {
+    const ok = Object.fromEntries(Object.entries(METRICS).filter(([k]) => players.some((p) => p.stats[k] != null)));
+    return Object.keys(ok).length ? ok : { goals: METRICS.goals };
+  }, [players]);
+  const active = metrics[metric] ? metric : Object.keys(metrics)[0];
+
   const rows = useMemo(
     () =>
       players
-        .filter((p) => (!pos || p.pos === pos) && p.name.toLowerCase().includes(q.toLowerCase()))
-        .sort((a, b) => b.stats[metric] - a.stats[metric])
+        .filter((p) => p.stats[active] != null && (!pos || p.pos === pos) && fold(p.name).includes(fold(q)))
+        .sort((a, b) => b.stats[active] - a.stats[active])
         .slice(0, 25),
-    [players, q, pos, metric],
+    [players, q, pos, active],
   );
-  const max = rows[0]?.stats[metric] || 1;
-  const ref = useStagger(`${id}${metric}${pos}${isLoading}`);
+  const max = rows[0]?.stats[active] || 1;
+  const ref = useStagger(`${id}${active}${pos}${isLoading}`);
   const podium = rows.length >= 3 ? [rows[1], rows[0], rows[2]] : [];
   const rest = podium.length ? rows.slice(3) : rows;
   const first = podium.length ? 4 : 1;
@@ -40,7 +48,7 @@ export default function League() {
         <p className="sub">Meilleurs joueurs</p>
         <h1>{league?.name ?? ''}</h1>
       </div>
-      <Chips label="Critère" options={METRICS} value={metric} onChange={setMetric} />
+      <Chips label="Critère" options={metrics} value={active} onChange={setMetric} />
       <Chips label="Poste" options={POSITIONS} value={pos} onChange={setPos} />
       <input className="finder" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer par nom" aria-label="Filtrer par nom" />
       {isLoading ? (
@@ -60,7 +68,7 @@ export default function League() {
                       <Avatar name={p.name} big />
                       <b className="pn">{p.name}</b>
                       <small>{p.teamName}</small>
-                      <strong className="val">{p.stats[metric]}</strong>
+                      <strong className="val">{p.stats[active]}</strong>
                     </Link>
                   </li>
                 );
@@ -73,9 +81,9 @@ export default function League() {
                 <Link to={`/player/${p.id}`}>
                   <span className="rank">{i + first}</span>
                   <Avatar name={p.name} />
-                  <span className="who">{p.name}<small>{p.teamName}, {p.pos}</small></span>
-                  <span className="bar"><i style={{ width: `${(p.stats[metric] / max) * 100}%` }} /></span>
-                  <strong className="val">{p.stats[metric]}</strong>
+                  <span className="who">{p.name}<small>{p.teamName}{p.pos ? `, ${p.pos}` : ''}</small></span>
+                  <span className="bar"><i style={{ width: `${(p.stats[active] / max) * 100}%` }} /></span>
+                  <strong className="val">{p.stats[active]}</strong>
                 </Link>
               </li>
             ))}

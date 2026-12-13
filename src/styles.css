@@ -329,3 +329,9 @@ main > section, main > article { animation: rise-in 0.6s cubic-bezier(0.2, 0.8, 
 @media (prefers-reduced-motion: reduce) {
   .health > i, .heal em, .sc.pop, .livebar::after, .hero-logo { animation: none; }
 }
+
+/* ===== Données indisponibles, aide sous les champs ===== */
+.banner { margin: 0 0 1rem; padding: 0.7rem 1rem; border: 1px solid hsl(35 90% 55% / 0.5); border-radius: var(--rl); background: hsl(35 90% 55% / 0.1); color: hsl(38 95% 75%); font-size: 0.9rem; }
+.hint { margin: -0.4rem 0 0; font-size: 0.85rem; color: var(--mute); }
+.hint.ok { color: hsl(145 55% 68%); }
+.hint.ko { color: hsl(0 85% 72%); }

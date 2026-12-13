@@ -59,7 +59,7 @@ export default function Calendar() {
                   <div className="tm"><Crest name={m.home} /><span>{m.home}</span></div>
                   <div className="mid">
                     <b className="sc">{m.score ? `${m.score[0]} - ${m.score[1]}` : hm.format(new Date(m.date))}</b>
-                    <small>{m.score ? 'Terminé' : 'À venir'}</small>
+                    <small>{m.score ? 'Terminé' : m.status === 'LIVE' ? 'En cours' : m.status === 'OFF' ? 'Reporté' : 'À venir'}</small>
                   </div>
                   <div className="tm"><Crest name={m.away} /><span>{m.away}</span></div>
                 </li>

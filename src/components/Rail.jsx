@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
+import { isUpcoming } from '../services/derive';
 import { useLive } from '../hooks';
 import { Avatar, Crest } from './Badges';
 
@@ -12,7 +13,7 @@ export default function Rail() {
   const { data: bd = [] } = useQuery({ queryKey: ['birthdays', 7], queryFn: () => api.birthdays(7) });
   const { data: ms = [] } = useQuery({ queryKey: ['matches', ''], queryFn: () => api.matches('') });
   const live = useLive();
-  const next = ms.filter((m) => !m.score).slice(0, 4);
+  const next = ms.filter(isUpcoming).slice(0, 4);
   return (
     <aside className="rail" aria-label="En ce moment">
       {live.length > 0 && (
@@ -20,7 +21,7 @@ export default function Rail() {
           <h2><i className="livedot" />En direct</h2>
           <ul>
             {live.slice(0, 4).map((m) => (
-              <li key={m.id}><Link to="/live"><span>{m.home} {m.score[0]} - {m.score[1]} {m.away}<small>{m.minute}'</small></span></Link></li>
+              <li key={m.id}><Link to="/live"><span>{m.home} {m.score[0]} - {m.score[1]} {m.away}{m.minute != null && <small>{m.minute}'</small>}</span></Link></li>
             ))}
           </ul>
         </section>

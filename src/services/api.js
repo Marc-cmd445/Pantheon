@@ -1,65 +1,45 @@
-// Contrat de données unique pour l'interface. Pour brancher une vraie API, on remplace
-// uniquement ces fonctions par des appels à /api/football : les pages ne changent pas.
-import { LEAGUES, PLAYERS, MATCHES, TEAMS, LIVE } from '../data/mock';
+// Contrat de données unique pour l'interface (les pages n'importent que `api`).
+//   - démonstration : mockApi.js (hors ligne)                    -> VITE_DATA_SOURCE=mock, défaut en développement
+//   - vraies données : realApi.js via /api/football (server/)     -> VITE_DATA_SOURCE=api,  défaut en production
+// Le choix est figé à la compilation (voir vite.config.js) : en production le code de démonstration n'est pas livré.
+import { createRealApi } from './realApi.js';
 
-const wait = (v) => new Promise((r) => setTimeout(() => r(v), 120));
+export const isDemo = __DATA_SOURCE__ === 'mock';
 
-const nextBirthday = (dob) => {
-  const [y, m, d] = dob.split('-').map(Number);
-  const n = new Date();
-  const t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
-  let next = new Date(t0.getFullYear(), m - 1, d);
-  if (next < t0) next = new Date(t0.getFullYear() + 1, m - 1, d);
-  return { daysUntil: Math.round((next - t0) / 864e5), turns: next.getFullYear() - y };
-};
-
-const formFor = (p) => {
-  let s = ([...p.id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 2147483646) + 1;
-  const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const { goals, assists, apps } = p.stats;
-  return Array.from({ length: 8 }, () => ({
-    rating: +(5.5 + r() * 3.5).toFixed(1),
-    goals: r() < goals / apps ? 1 : 0,
-    assists: r() < assists / apps ? 1 : 0,
-  }));
-};
-
-const hashOf = (id) => [...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 100003, 7);
-const INJURIES = ['Ischio-jambiers', 'Cheville', 'Genou (ligaments)', 'Cuisse', 'Mollet', 'Adducteurs', 'Épaule'];
-
-// Environ 1 joueur sur 8 est blessé : { type, since, returnDate } ou null (démonstration).
-const injuryFor = (p) => {
-  const h = hashOf(p.id);
-  if (h % 8) return null;
-  const t0 = new Date().setHours(0, 0, 0, 0);
-  return { type: INJURIES[h % INJURIES.length], since: new Date(t0 - ((h % 20) + 2) * 864e5).toISOString(), returnDate: new Date(t0 + ((h % 40) + 5) * 864e5).toISOString() };
-};
-
-const liveScore = (m, min) => {
-  const h = hashOf(m.id);
-  return [Math.floor((min * (1 + (h % 3))) / 55), Math.floor((min * (1 + ((h >> 3) % 2))) / 70)];
-};
-
-export const api = {
-  leagues: () => wait(LEAGUES),
-  teams: (leagueId) => wait(TEAMS.filter((t) => (leagueId === 'CL' ? t.cl : t.leagueId === leagueId))),
-  searchTeams: (q) => wait(TEAMS.filter((t) => t.name.toLowerCase().includes(q.toLowerCase())).slice(0, 8)),
-  squad: (team) => wait(PLAYERS.filter((p) => p.teamName === team)),
-  live: () => {
-    const minute = (Math.floor(Date.now() / 6e4) % 90) + 1;
-    return wait(LIVE.map((m) => ({ ...m, date: new Date().toISOString(), status: 'LIVE', minute, score: liveScore(m, minute) })));
+// --- État des données, affiché par l'interface (bandeau d'erreur, mention de la source) ---
+let status = { error: false, providers: [] };
+const listeners = new Set();
+export const dataStatus = {
+  get: () => status,
+  subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+  report(patch) {
+    const next = { ...status, ...patch };
+    if (next.error === status.error && next.providers.join() === status.providers.join()) return;
+    status = next;
+    listeners.forEach((fn) => fn());
   },
-  players: (leagueId) => wait(PLAYERS.filter((p) => (leagueId === 'CL' ? p.cl : p.leagueId === leagueId))),
-  player: (id) => {
-    const p = PLAYERS.find((x) => x.id === id);
-    return wait(p ? { ...p, ...nextBirthday(p.dob), form: formFor(p), injury: injuryFor(p) } : null);
-  },
-  search: (q) => wait(PLAYERS.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).slice(0, 6)),
-  matches: (leagueId) => wait(leagueId ? MATCHES.filter((m) => m.leagueId === leagueId) : MATCHES),
-  birthdays: (days = 30) =>
-    wait(
-      PLAYERS.map((p) => ({ ...p, ...nextBirthday(p.dob) }))
-        .filter((p) => p.daysUntil <= days)
-        .sort((a, b) => a.daysUntil - b.daysUntil),
-    ),
 };
+
+// Requête vers notre serveur. Les demandes identiques en cours sont regroupées en une seule ;
+// le reste de l'économie se joue côté serveur (cache partagé) et dans les en-têtes HTTP (cache du navigateur et du CDN).
+const inflight = new Map();
+function fetchResource(resource, league) {
+  const url = `/api/football?resource=${resource}${league ? `&league=${league}` : ''}`;
+  if (!inflight.has(url)) {
+    const job = (async () => {
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw Object.assign(new Error(`Données indisponibles (${res.status})`), { status: res.status });
+      const body = await res.json();
+      // « football-data » ou « api-football », éventuellement suivi de « +derive » : on retient la source pour la mention en bas de page.
+      const name = String(body.provider).split('+')[0];
+      if (!status.providers.includes(name)) dataStatus.report({ providers: [...status.providers, name] });
+      return body.data;
+    })().finally(() => inflight.delete(url));
+    inflight.set(url, job);
+  }
+  return inflight.get(url);
+}
+
+const METHODS = ['leagues', 'teams', 'searchTeams', 'squad', 'live', 'players', 'player', 'search', 'matches', 'birthdays'];
+const target = isDemo ? import('./mockApi.js').then((m) => m.api) : Promise.resolve(createRealApi(fetchResource));
+export const api = Object.fromEntries(METHODS.map((name) => [name, async (...args) => (await target)[name](...args)]));

@@ -4,36 +4,105 @@ import {
   GoogleAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, sendEmailVerification,
   sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, validatePassword,
 } from 'firebase/auth';
-import { deleteField, doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { deleteField, doc, getDoc, onSnapshot, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db, firebaseReady } from './services/firebase';
+import { checkPseudo } from './username';
 
 // Longueur minimale côté interface. La vraie règle est la politique de mot de passe de la console Firebase (appliquée par le serveur).
 export const MIN_PW = 10;
 
-// Lien d'invitation : /?ref=<uid>. On retient l'invitant jusqu'à la création du compte.
+// localStorage peut être indisponible (navigation privée, stockage bloqué) : l'invitation est un bonus, jamais une cause d'échec.
+const ls = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignoré */ } },
+  del: (k) => { try { localStorage.removeItem(k); } catch { /* ignoré */ } },
+};
+const fail = (code, message) => Object.assign(new Error(message), { code });
+
+// Lien d'invitation : /?ref=<uid>. On retient l'invitant jusqu'à la création du compte (même format que dans firestore.rules).
+const INVITER = /^[A-Za-z0-9]{20,40}$/;
+const storedInviter = () => { const v = ls.get('ref'); return v && INVITER.test(v) ? v : null; };
 const invitedRef = new URLSearchParams(window.location.search).get('ref');
-if (invitedRef && /^[A-Za-z0-9]{20,40}$/.test(invitedRef)) localStorage.setItem('ref', invitedRef);
+if (invitedRef && INVITER.test(invitedRef)) ls.set('ref', invitedRef);
+export const hasInvite = () => Boolean(storedInviter());
 
 const Ctx = createContext({ user: null, profile: null, loading: false, refresh: async () => false });
 export const useAuth = () => useContext(Ctx);
 export const useFavoriteId = () => useAuth().profile?.favoritePlayerId ?? null;
 
-// Premier passage (après vérification de l'e-mail) : crée le profil et crédite la personne qui a invité.
-async function bootstrap(user) {
+// Le pseudo est-il libre ? Lecture publique d'un seul document (voir firestore.rules) : possible avant même d'avoir un compte.
+// Lance une erreur quand la vérification est impossible (réseau, règles non déployées).
+export async function isPseudoFree(key) {
+  return !(await getDoc(doc(db, 'usernames', key))).exists();
+}
+
+// Réserve un pseudo pour le compte connecté et crée (ou complète) son profil, en UNE écriture atomique : tout passe ou rien.
+// L'unicité est garantie par les règles Firestore (créer deux fois le même document est refusé, même simultanément), pas par ce code.
+export async function claimPseudo(raw) {
+  const user = auth.currentUser;
+  const p = checkPseudo(raw);
+  if (!p.ok) throw fail('pseudo/invalid', p.error);
   const me = doc(db, 'users', user.uid);
-  if ((await getDoc(me)).data()?.createdAt) return;
-  const name = user.displayName || user.email?.split('@')[0] || 'Supporter';
-  const inviter = localStorage.getItem('ref');
+  const claim = doc(db, 'usernames', p.key);
+  const profile = await getDoc(me);
+  const current = profile.data();
+  if (current?.usernameKey) {
+    if (current.usernameKey === p.key) return p.display;
+    throw fail('pseudo/already-set', 'Ton pseudo est déjà choisi.');
+  }
+  const inviter = storedInviter();
   const invitedBy = inviter && inviter !== user.uid ? inviter : null;
-  await setDoc(me, { name, createdAt: serverTimestamp(), invitedBy }, { merge: true });
-  if (invitedBy) await setDoc(doc(db, 'users', invitedBy, 'referrals', user.uid), { name, at: serverTimestamp() }).catch(() => {});
-  localStorage.removeItem('ref');
+  const fields = { username: p.display, usernameKey: p.key, name: p.display };
+  const batch = writeBatch(db);
+  batch.set(claim, { at: serverTimestamp() }); // aucun identifiant de compte dans la réservation (elle est lisible par tous)
+  if (profile.exists()) batch.update(me, fields); // ancien profil sans pseudo : on le complète
+  else batch.set(me, { ...fields, createdAt: serverTimestamp(), invitedBy });
+  try {
+    await batch.commit();
+  } catch (e) {
+    if (e.code !== 'permission-denied') throw e;
+    // Refus. Deux demandes simultanées (ex. première connexion + page /pseudo) : la première a gagné, le profil porte déjà ce pseudo.
+    if ((await getDoc(me).catch(() => null))?.data()?.usernameKey === p.key) return p.display;
+    // Sinon, le plus souvent : pseudo pris entre la vérification et l'envoi.
+    if ((await getDoc(claim).catch(() => null))?.exists()) throw fail('pseudo/taken', 'Ce pseudo est déjà pris.');
+    throw e; // règles non déployées, ou jeton pas à jour
+  }
+  if (!profile.exists() && invitedBy) await creditReferral(user.uid, invitedBy, p.display);
+  else ls.del('ref');
+  return p.display;
+}
+
+// Parrainage : écriture à part, jamais bloquante (le compte existe déjà). Panne passagère : on garde l'invitation pour la prochaine
+// connexion (voir bootstrap). Refus définitif (parrain inconnu, déjà crédité) : inutile de réessayer.
+async function creditReferral(uid, inviter, name) {
+  try {
+    await setDoc(doc(db, 'users', inviter, 'referrals', uid), { name, at: serverTimestamp() });
+    ls.del('ref');
+  } catch (e) {
+    if (e.code === 'permission-denied') ls.del('ref');
+  }
+}
+
+// Premier passage après vérification de l'e-mail. Inscription par mot de passe : le pseudo choisi dans le formulaire (gardé dans
+// displayName) est réservé ici. Compte Google, ancien profil ou pseudo pris entre-temps : on laisse la page /pseudo faire choisir.
+async function bootstrap(user) {
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (snap.exists()) {
+    // Profil déjà là : on termine seulement un parrainage resté en attente (panne au moment de l'inscription).
+    const { invitedBy, username } = snap.data();
+    if (invitedBy && username && storedInviter() === invitedBy) await creditReferral(user.uid, invitedBy, username);
+    return;
+  }
+  if (!user.providerData.every((p) => p.providerId === 'password')) return;
+  if (!checkPseudo(user.displayName).ok) return;
+  await claimPseudo(user.displayName).catch((e) => { if (e.code !== 'pseudo/taken') console.error(e); });
 }
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(!firebaseReady);
   const [profile, setProfile] = useState(null);
+  const [booted, setBooted] = useState(false);
   const [, setRev] = useState(0);
 
   useEffect(() => {
@@ -45,13 +114,16 @@ export function AuthProvider({ children }) {
   const verified = Boolean(user?.emailVerified);
   useEffect(() => {
     setProfile(null);
+    setBooted(false);
     if (!user || !verified) return;
-    bootstrap(user).catch(console.error);
-    return onSnapshot(
+    let live = true;
+    bootstrap(user).catch(console.error).finally(() => { if (live) setBooted(true); });
+    const off = onSnapshot(
       doc(db, 'users', user.uid),
       (s) => setProfile(s.data() ?? {}),
       (e) => { console.error(e); setProfile({}); },
     );
+    return () => { live = false; off(); };
   }, [user?.uid, verified]);
 
   // Après un clic sur le lien reçu par e-mail : recharge le compte et renouvelle le jeton (il porte email_verified, utile aux règles).
@@ -65,11 +137,12 @@ export function AuthProvider({ children }) {
     return true;
   }, []);
 
-  const loading = !ready || (Boolean(user) && verified && profile === null);
+  // « booted » : on attend la fin du premier passage, sinon on afficherait /pseudo une fraction de seconde avant la création du profil.
+  const loading = !ready || (Boolean(user) && verified && (profile === null || !booted));
   return <Ctx.Provider value={{ user, profile, loading, refresh }}>{children}</Ctx.Provider>;
 }
 
-// Compte obligatoire pour tout le site, avec e-mail vérifié. Tant que le parcours d'accueil (/welcome) n'est pas fait, on y est renvoyé.
+// Compte obligatoire pour tout le site : e-mail vérifié, pseudo choisi (/pseudo), puis parcours d'accueil (/welcome).
 // Sans configuration Firebase le garde est désactivé : on peut développer sans compte.
 export function RequireAuth({ children, onboarding = false }) {
   const { user, profile, loading } = useAuth();
@@ -78,6 +151,7 @@ export function RequireAuth({ children, onboarding = false }) {
   if (loading) return <p className="state">Chargement…</p>;
   if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace />;
+  if (!profile?.usernameKey) return <Navigate to="/pseudo" replace state={{ from: loc.pathname }} />;
   const done = Boolean(profile?.onboarded || profile?.favoritePlayerId);
   return done || onboarding ? children : <Navigate to="/welcome" replace />;
 }
@@ -101,9 +175,20 @@ export const signInGoogle = () => {
   return signInWithPopup(auth, provider);
 };
 export const signInEmail = (email, pw) => signInWithEmailAndPassword(auth, email, pw);
+// Inscription : le pseudo est contrôlé AVANT de créer le compte (pas de compte inutile pour un pseudo pris). Il est mémorisé dans
+// displayName, puis réservé pour de bon quand l'e-mail est vérifié (bootstrap) : la réservation exige un compte vérifié.
 export const signUpEmail = async (name, email, pw) => {
+  const p = checkPseudo(name);
+  if (!p.ok) throw fail('pseudo/invalid', p.error);
+  let free;
+  try {
+    free = await isPseudoFree(p.key);
+  } catch (e) {
+    throw e.code === 'permission-denied' ? e : fail('pseudo/unavailable', 'Impossible de vérifier le pseudo pour le moment. Réessaie.');
+  }
+  if (!free) throw fail('pseudo/taken', 'Ce pseudo est déjà pris.');
   const { user } = await createUserWithEmailAndPassword(auth, email, pw);
-  await updateProfile(user, { displayName: name.trim().slice(0, 40) }).catch(console.error);
+  await updateProfile(user, { displayName: p.display }).catch(console.error);
   // Si l'envoi échoue, le compte existe quand même : /verify-email permet de renvoyer le message.
   await sendEmailVerification(user).catch(console.error);
 };

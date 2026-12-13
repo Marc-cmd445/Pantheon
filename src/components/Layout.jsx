@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import gsap from 'gsap';
 import { logout, useAuth } from '../auth';
-import { reduced, useBirthdayAlerts, useLeagues, useLive, useSpotlight } from '../hooks';
+import { reduced, useBirthdayAlerts, useDataStatus, useLeagues, useLive, useSpotlight } from '../hooks';
 import { Avatar } from './Badges';
 import Icon from './Icons';
 import Logo from './Logo';
@@ -10,6 +10,12 @@ import Rail from './Rail';
 import Search from './Search';
 
 const NAV = [['/favorite', 'star', 'Mon joueur'], ['/live', 'live', 'En direct'], ['/calendar', 'calendar', 'Calendrier'], ['/birthdays', 'gift', 'Anniversaires'], ['/invite', 'userPlus', 'Inviter des proches']];
+
+const SOURCES = { 'football-data': 'football-data.org', 'api-football': 'API-Football' };
+const footnote = ({ demo, providers }) =>
+  demo
+    ? 'Données de démonstration : clubs et joueurs fictifs.'
+    : `Données : ${(providers.length ? providers : Object.keys(SOURCES)).map((p) => SOURCES[p] ?? p).join(' et ')}. Les scores peuvent avoir quelques minutes de retard.`;
 
 const Brand = ({ cls = '' }) => (
   <Link to="/" className={`brand ${cls}`}><Logo size={30} /><span>Panthéon</span></Link>
@@ -27,7 +33,7 @@ export function Bare({ children }) {
 }
 
 // Même contenu pour la colonne fixe (ordinateur) et le tiroir (mobile, tablette).
-function Menu({ leagues, user, onClose }) {
+function Menu({ leagues, user, name, onClose }) {
   return (
     <div className="menu">
       <div className="menu-head" data-in>
@@ -36,8 +42,8 @@ function Menu({ leagues, user, onClose }) {
       </div>
       {user ? (
         <div className="me" data-in>
-          <Avatar name={user.displayName || user.email || 'Supporter'} />
-          <span><b>{user.displayName || 'Supporter'}</b><small>{user.email}</small></span>
+          <Avatar name={name || user.email || 'Supporter'} />
+          <span><b>{name || 'Supporter'}</b><small>{user.email}</small></span>
         </div>
       ) : (
         <Link className="btn" to="/login" data-in>Connexion ou création de compte</Link>
@@ -56,6 +62,7 @@ export default function Layout({ children }) {
   useSpotlight();
   const live = useLive();
   const { user, profile } = useAuth();
+  const data = useDataStatus();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState(false);
@@ -71,11 +78,12 @@ export default function Layout({ children }) {
   }, [open]);
 
   const on = (p) => (pathname.startsWith(p) ? ' on' : '');
-  const initial = (user?.displayName || user?.email || '?')[0].toUpperCase();
+  const name = profile?.username || user?.displayName; // le pseudo unique, sinon le nom du compte
+  const initial = (name || user?.email || '?')[0].toUpperCase();
 
   return (
     <div className={`shell${open ? ' open-drawer' : ''}`}>
-      <aside className="side"><Menu leagues={leagues} user={user} /></aside>
+      <aside className="side"><Menu leagues={leagues} user={user} name={name} /></aside>
       <div className="col">
         <header className="topbar">
           <Brand cls="only-small" />
@@ -88,8 +96,11 @@ export default function Layout({ children }) {
             {user ? <button className="avatar" onClick={() => setOpen(true)} aria-label="Ouvrir le menu">{initial}</button> : <Link className="pill" to="/login">Connexion</Link>}
           </div>
         </header>
-        <main>{children}</main>
-        <footer className="foot">Données de démonstration : clubs et joueurs fictifs.</footer>
+        <main>
+          {data.error && <p className="banner" role="status">Les données sportives sont momentanément indisponibles. Nouvelle tentative automatique.</p>}
+          {children}
+        </main>
+        <footer className="foot">{footnote(data)}</footer>
       </div>
       <Rail />
       <nav className="tabs" aria-label="Navigation principale">
@@ -103,7 +114,7 @@ export default function Layout({ children }) {
       </nav>
       <div className="scrim" onClick={() => setOpen(false)} />
       <aside className="drawer" role="dialog" aria-modal="true" aria-label="Menu" inert={!open}>
-        <Menu leagues={leagues} user={user} onClose={() => setOpen(false)} />
+        <Menu leagues={leagues} user={user} name={name} onClose={() => setOpen(false)} />
       </aside>
     </div>
   );

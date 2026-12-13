@@ -5,13 +5,8 @@ const int = (a, b) => a + Math.floor(rnd() * (b - a + 1));
 const pick = (a) => a[int(0, a.length - 1)];
 const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-export const LEAGUES = [
-  { id: 'CL', name: 'Champions League', hue: 225 },
-  { id: 'PL', name: 'Premier League', hue: 285 },
-  { id: 'PD', name: 'La Liga', hue: 28 },
-  { id: 'SA', name: 'Serie A', hue: 155 },
-  { id: 'FL1', name: 'Ligue 1', hue: 48 },
-];
+import { LEAGUES } from './leagues';
+export { LEAGUES };
 
 const CITIES = {
   PL: ['Northbridge', 'Eastwick', 'Redhaven', 'Kingsford', 'Ashmoor', 'Stonegate', 'Blackmere', 'Oakham'],

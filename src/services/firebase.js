@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { ReCaptchaV3Provider, initializeAppCheck } from 'firebase/app-check';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
@@ -17,6 +18,17 @@ const app = firebaseReady
       appId: env.VITE_FIREBASE_APP_ID,
     })
   : null;
+
+// App Check (facultatif) : prouve à Firebase que les requêtes viennent bien de ce site et pas d'un script. À activer avec
+// VITE_APPCHECK_SITE_KEY (clé reCAPTCHA v3), puis « Appliquer » dans la console quand le trafic légitime est validé.
+// Doit être initialisé avant le premier appel Auth/Firestore. En développement, VITE_APPCHECK_DEBUG_TOKEN (ou « true »)
+// évite reCAPTCHA : le jeton de débogage s'enregistre dans la console, App Check, Applications, Gérer les jetons de débogage.
+if (app && env.VITE_APPCHECK_SITE_KEY) {
+  if (env.DEV && env.VITE_APPCHECK_DEBUG_TOKEN) {
+    self.FIREBASE_APPCHECK_DEBUG_TOKEN = env.VITE_APPCHECK_DEBUG_TOKEN === 'true' ? true : env.VITE_APPCHECK_DEBUG_TOKEN;
+  }
+  initializeAppCheck(app, { provider: new ReCaptchaV3Provider(env.VITE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+}
 
 export const auth = app && getAuth(app);
 // E-mails de Firebase (vérification, mot de passe oublié) en français.
