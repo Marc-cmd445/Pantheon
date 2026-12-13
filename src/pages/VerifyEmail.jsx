@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { firebaseReady } from '../services/firebase';
 import { useStagger } from '../hooks';
 import Logo from '../components/Logo';
 import Pitch from '../components/Pitch';
 import { logout, sendVerification, useAuth } from '../auth';
 
+const SEND_ERRORS = {
+  'auth/too-many-requests': 'Trop de demandes. Attends quelques minutes avant de renvoyer l\'e-mail.',
+  'auth/network-request-failed': "Réseau indisponible : l'e-mail n'est pas parti. Clique sur « Renvoyer l'e-mail ».",
+  'auth/unauthorized-continue-uri': "Domaine non autorisé dans Firebase (Authentication, Paramètres, Domaines autorisés).",
+};
 const COOLDOWN = 60; // secondes entre deux envois (Firebase limite aussi de son côté)
 
 // Page d'attente après l'inscription : le compte n'entre dans l'app qu'une fois l'e-mail confirmé.
 export default function VerifyEmail() {
   const { user, loading, refresh } = useAuth();
-  const [left, setLeft] = useState(30); // l'e-mail vient juste de partir
-  const [msg, setMsg] = useState(null);
+  const sendError = useLocation().state?.sendError; // code d'erreur si l'envoi à l'inscription a échoué
+  const [left, setLeft] = useState(sendError ? 0 : 30); // sinon l'e-mail vient juste de partir
+  const [msg, setMsg] = useState(sendError ? { ok: false, text: SEND_ERRORS[sendError] ?? `L'e-mail n'a pas pu être envoyé (${sendError}). Clique sur « Renvoyer l'e-mail ».` } : null);
   const [busy, setBusy] = useState(false);
   const ref = useStagger(Boolean(user));
 
@@ -50,7 +56,7 @@ export default function VerifyEmail() {
       setMsg({ ok: true, text: `E-mail renvoyé à ${user.email}.` });
     } catch (e) {
       console.error(e);
-      setMsg({ ok: false, text: e.code === 'auth/too-many-requests' ? 'Trop de demandes. Attends quelques minutes avant de réessayer.' : "Envoi impossible. Réessaie dans un instant." });
+      setMsg({ ok: false, text: SEND_ERRORS[e.code] ?? `Envoi impossible (${e.code ?? 'erreur inconnue'}). Réessaie dans un instant.` });
     } finally {
       setBusy(false);
     }
@@ -70,7 +76,7 @@ export default function VerifyEmail() {
       <section ref={ref}>
         <div className="hero-logo" data-in><Logo size={72} /></div>
         <h1 data-in>Vérifie ton e-mail</h1>
-        <p className="sub" data-in>Nous avons envoyé un lien de confirmation à <b>{user.email}</b>. Ouvre-le pour activer ton compte, puis reviens ici.</p>
+        <p className="sub" data-in>{sendError ? 'Le lien de confirmation doit être envoyé à' : 'Nous avons envoyé un lien de confirmation à'} <b>{user.email}</b>. Ouvre-le pour activer ton compte, puis reviens ici.</p>
         <div className="auth card" data-in>
           <button className="btn" onClick={() => check(true)}>J'ai confirmé mon e-mail</button>
           <button className="btn ghost" disabled={busy || left > 0} onClick={resend}>

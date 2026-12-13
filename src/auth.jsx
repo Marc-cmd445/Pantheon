@@ -26,7 +26,7 @@ const invitedRef = new URLSearchParams(window.location.search).get('ref');
 if (invitedRef && INVITER.test(invitedRef)) ls.set('ref', invitedRef);
 export const hasInvite = () => Boolean(storedInviter());
 
-const Ctx = createContext({ user: null, profile: null, loading: false, refresh: async () => false });
+const Ctx = createContext({ user: null, profile: null, loading: false, dbError: null, refresh: async () => false });
 export const useAuth = () => useContext(Ctx);
 export const useFavoriteId = () => useAuth().profile?.favoritePlayerId ?? null;
 
@@ -103,6 +103,7 @@ export function AuthProvider({ children }) {
   const [ready, setReady] = useState(!firebaseReady);
   const [profile, setProfile] = useState(null);
   const [booted, setBooted] = useState(false);
+  const [dbError, setDbError] = useState(null); // code d'erreur Firestore quand le profil est illisible (réseau, base non créée, règles)
   const [, setRev] = useState(0);
 
   useEffect(() => {
@@ -115,13 +116,15 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     setProfile(null);
     setBooted(false);
+    setDbError(null);
     if (!user || !verified) return;
     let live = true;
     bootstrap(user).catch(console.error).finally(() => { if (live) setBooted(true); });
     const off = onSnapshot(
       doc(db, 'users', user.uid),
-      (s) => setProfile(s.data() ?? {}),
-      (e) => { console.error(e); setProfile({}); },
+      (s) => { setDbError(null); setProfile(s.data() ?? {}); },
+      // Profil illisible ≠ profil absent : on ne renvoie pas vers /pseudo, on signale que la base est injoignable.
+      (e) => { console.error(e); setDbError(e.code || 'unknown'); setProfile({}); },
     );
     return () => { live = false; off(); };
   }, [user?.uid, verified]);
@@ -139,18 +142,31 @@ export function AuthProvider({ children }) {
 
   // « booted » : on attend la fin du premier passage, sinon on afficherait /pseudo une fraction de seconde avant la création du profil.
   const loading = !ready || (Boolean(user) && verified && (profile === null || !booted));
-  return <Ctx.Provider value={{ user, profile, loading, refresh }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, profile, loading, dbError, refresh }}>{children}</Ctx.Provider>;
+}
+
+// Affiché quand Firestore est injoignable : mieux qu'une redirection trompeuse vers /pseudo.
+export function DbUnavailable({ code }) {
+  return (
+    <section>
+      <h1>Base de données injoignable</h1>
+      <p className="sub">Impossible de joindre Firestore pour le moment{code ? ` (${code})` : ''}. Vérifie ta connexion, désactive un éventuel bloqueur de publicité ou VPN, puis réessaie.</p>
+      <div className="actions"><button className="btn" onClick={() => window.location.reload()}>Réessayer</button></div>
+      <button className="link-btn" onClick={logout}>Se déconnecter</button>
+    </section>
+  );
 }
 
 // Compte obligatoire pour tout le site : e-mail vérifié, pseudo choisi (/pseudo), puis parcours d'accueil (/welcome).
 // Sans configuration Firebase le garde est désactivé : on peut développer sans compte.
 export function RequireAuth({ children, onboarding = false }) {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, dbError } = useAuth();
   const loc = useLocation();
   if (!firebaseReady) return children;
   if (loading) return <p className="state">Chargement…</p>;
   if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace />;
+  if (dbError) return <DbUnavailable code={dbError} />;
   if (!profile?.usernameKey) return <Navigate to="/pseudo" replace state={{ from: loc.pathname }} />;
   const done = Boolean(profile?.onboarded || profile?.favoritePlayerId);
   return done || onboarding ? children : <Navigate to="/welcome" replace />;
@@ -175,7 +191,7 @@ export const signInGoogle = () => {
   return signInWithPopup(auth, provider);
 };
 export const signInEmail = (email, pw) => signInWithEmailAndPassword(auth, email, pw);
-// Inscription : le pseudo est contrôlé AVANT de créer le compte (pas de compte inutile pour un pseudo pris). Il est mémorisé dans
+// Inscription (renvoie le code d'erreur d'envoi de l'e-mail, ou null s'il est parti) : le pseudo est contrôlé AVANT de créer le compte (pas de compte inutile pour un pseudo pris). Il est mémorisé dans
 // displayName, puis réservé pour de bon quand l'e-mail est vérifié (bootstrap) : la réservation exige un compte vérifié.
 export const signUpEmail = async (name, email, pw) => {
   const p = checkPseudo(name);
@@ -189,8 +205,8 @@ export const signUpEmail = async (name, email, pw) => {
   if (!free) throw fail('pseudo/taken', 'Ce pseudo est déjà pris.');
   const { user } = await createUserWithEmailAndPassword(auth, email, pw);
   await updateProfile(user, { displayName: p.display }).catch(console.error);
-  // Si l'envoi échoue, le compte existe quand même : /verify-email permet de renvoyer le message.
-  await sendEmailVerification(user).catch(console.error);
+  // Si l'envoi échoue, le compte existe quand même : /verify-email affiche l'erreur et permet de renvoyer le message.
+  return sendEmailVerification(user).then(() => null, (e) => { console.error(e); return e.code || 'unknown'; });
 };
 export const sendVerification = () => sendEmailVerification(auth.currentUser);
 export const resetPassword = (email) => sendPasswordResetEmail(auth, email);

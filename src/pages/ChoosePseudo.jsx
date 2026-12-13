@@ -5,7 +5,7 @@ import { useStagger } from '../hooks';
 import Logo from '../components/Logo';
 import Pitch from '../components/Pitch';
 import PseudoField from '../components/PseudoField';
-import { claimPseudo, logout, useAuth } from '../auth';
+import { DbUnavailable, claimPseudo, logout, useAuth } from '../auth';
 import { suggestPseudo } from '../username';
 
 const MESSAGES = {
@@ -18,7 +18,7 @@ const MESSAGES = {
 // Étape obligatoire : tout compte a un pseudo unique. Arrivent ici les comptes Google, les anciens comptes sans pseudo,
 // et les inscriptions dont le pseudo a été pris entre-temps.
 export default function ChoosePseudo() {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, dbError } = useAuth();
   const { state } = useLocation();
   const nav = useNavigate();
   const [typed, setValue] = useState(null); // null = rien tapé : on propose un pseudo tiré du nom du compte (ex. Google)
@@ -46,6 +46,7 @@ export default function ChoosePseudo() {
   if (loading) return <p className="state">Chargement…</p>;
   if (!user) return <Navigate to="/login" replace />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace />;
+  if (dbError) return <DbUnavailable code={dbError} />;
   if (profile?.usernameKey) return <Navigate to={state?.from ?? '/'} replace />;
 
   return (

@@ -75,8 +75,8 @@ export default function Login() {
       }
       const missing = await passwordProblems(f.pw);
       if (missing.length) { setErr(`Le mot de passe doit contenir : ${missing.join(', ')}.`); return; }
-      await signUpEmail(f.name, email, f.pw);
-      nav('/verify-email', { replace: true });
+      const sendError = await signUpEmail(f.name, email, f.pw);
+      nav('/verify-email', { replace: true, state: { sendError } });
     });
   };
 

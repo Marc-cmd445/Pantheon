@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { ReCaptchaV3Provider, initializeAppCheck } from 'firebase/app-check';
 import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeFirestore } from 'firebase/firestore';
 
 const env = import.meta.env;
 
@@ -33,4 +33,6 @@ if (app && env.VITE_APPCHECK_SITE_KEY) {
 export const auth = app && getAuth(app);
 // E-mails de Firebase (vérification, mot de passe oublié) en français.
 if (auth) auth.languageCode = 'fr';
-export const db = app && getFirestore(app);
+// Détection automatique du long polling : certains réseaux, VPN, antivirus et bloqueurs de publicité coupent le flux WebChannel
+// de Firestore, ce qui donne l'erreur « unavailable » (« service momentanément indisponible »). Le long polling passe partout.
+export const db = app && initializeFirestore(app, { experimentalAutoDetectLongPolling: true });

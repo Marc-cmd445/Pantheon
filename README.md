@@ -169,6 +169,11 @@ L'équipe Panthéon
 ```
 Pour un e-mail de vérification entièrement personnalisé (corps, mise en page) ou un expéditeur sur votre domaine sans passer par Firebase, il faut le générer côté serveur (Firebase Admin SDK) et l'envoyer avec un service d'e-mail : possible, non fait ici. Option simple et gratuite : *Modèles, Domaine personnalisé* (SPF/DKIM) pour que les e-mails partent de votre adresse et arrivent moins souvent dans les indésirables.
 
+### Dépannage : « Service momentanément indisponible » / renvoi vers `/pseudo` / e-mail non reçu
+- `unavailable` = le navigateur n'atteint pas Firestore. Causes : base `(default)` non créée (console, Firestore Database, Créer une base), API *Cloud Firestore* désactivée (Google Cloud, API et services), `VITE_FIREBASE_PROJECT_ID` qui ne correspond pas au projet, bloqueur de publicité / antivirus / VPN / réseau qui coupe `firestore.googleapis.com`, ou App Check appliqué sans jeton valide. Le client active déjà le long polling automatique (`src/services/firebase.js`) ; si cela ne suffit pas, passer `experimentalAutoDetectLongPolling` en `experimentalForceLongPolling`.
+- Un profil illisible n'envoie plus vers `/pseudo` : l'écran « Base de données injoignable » s'affiche avec le code d'erreur (`DbUnavailable`, `src/auth.jsx`).
+- Si l'envoi de l'e-mail de vérification échoue à l'inscription, `/verify-email` affiche le code d'erreur au lieu de dire que l'e-mail est parti. Un e-mail « envoyé » mais non reçu est presque toujours dans les indésirables (expéditeur `noreply@<projet>.firebaseapp.com`) ; Outlook/Hotmail le bloquent souvent.
+
 ### Limites connues (à savoir avant la mise en ligne)
 - **Les règles Firestore n'ont pas pu être exécutées** là où le projet a été préparé (téléchargement de l'émulateur impossible). Elles ont été relues par un second regard indépendant. Lancez `npm run test:rules` avant la mise en ligne (Java et Node récents requis). Les tests sont écrits mais n'ont pas encore tourné : un premier passage peut demander un ajustement.
 - « Un compte par e-mail » vaut pour l'adresse exacte (la casse est ignorée) : `jean+1@gmail.com` et `j.ean@gmail.com` restent des adresses différentes pour Firebase.
